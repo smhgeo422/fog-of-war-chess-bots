@@ -14,7 +14,11 @@ The eight-stage research workflow is closed at the evidence handoff. This packag
 
 ## Manuscript draft
 
-[Read the PDF](manuscript/REPORT.pdf) or [edit the Markdown source](manuscript/REPORT.md). The working draft integrates the original team system, the nine investigations, the game-derived follow-up, and the AI-use disclosure. Build it with `bash research/report_package/manuscript/build.sh` from the repository root. The build requires Pandoc, XeLaTeX, and Python with Matplotlib.
+The working draft integrates the original team system, the nine investigations, the game-derived follow-up, and the AI-use disclosure. [Read the PDF](manuscript/REPORT.pdf) · [Markdown source](manuscript/REPORT.md) · [LaTeX draft](manuscript/REPORT.tex)
+
+To build the LaTeX draft directly, keep `REPORT.tex` and the figure PDF in the same directory and run `xelatex REPORT.tex` twice from that directory. [Download the figure PDF](manuscript/p8_paired_contrasts.pdf)
+
+To regenerate the LaTeX draft and PDF from `REPORT.md`, run `bash research/report_package/manuscript/build.sh` from the repository root. This requires Pandoc, XeLaTeX, and Python with Matplotlib.
 
 ## Post-Stage-7 handoff
 
