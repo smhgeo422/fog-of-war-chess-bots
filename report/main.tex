@@ -406,6 +406,39 @@ decisions. Right: effective sample size as a share of the set, 4{,}665 local dec
 with the match score of the two settings that were played.}
 \end{figure}
 
+\subsection{Follow-up tests on hidden threats}
+\label{sec:hidden-threat-followup}
+
+The belief-net results raise two questions about the remaining losses: can the bot
+estimate the risk in its current belief more accurately, and does a more thorough
+look at hidden replies change the move it selects? We tested these questions in a
+separate research campaign and audited the results on six short-clock local games
+between the existing experimental bot, \texttt{eBotI}, and frozen version 4.
+
+In an exploratory replay analysis, we compared ordinary sampling with a proposal
+that samples more often from positions with hidden king attacks and corrects for
+that bias with importance weights. At 64 draws, squared error against the retained
+belief's attack probability fell from $8.91\times10^{-5}$ to $4.81\times10^{-5}$.
+Against the replay labels for whether a move left the king open to an unseen
+attack, the Brier score rose from 0.00679 to 0.00691, with four positive labels
+among 428 compatible decisions.
+This test distinguishes estimation error within a belief from errors in the
+belief itself. The proposal inspects the full retained set to find threats, so the
+comparison measures estimation quality at a fixed draw count.
+
+We also reserved one of three reply slots in eBotI's existing planner for an
+otherwise omitted reply that creates an unseen king threat, when the reply list
+contained no such threat. The change found additional threats at seven of 51
+scored replay positions. In all 11 matched offline comparisons with common
+fixed-depth Stockfish evaluations, the two selectors chose the same move and had
+the same estimated regret. The result measures decision changes at the tested
+positions. The full nine-study campaign, including the null result for adaptive
+allocation under a matched search quota, is documented in the
+\href{https://github.com/smhgeo422/fog-of-war-chess-bots/blob/fa57975/research/report_package/README.md}{research evidence package}.
+The \href{https://github.com/smhgeo422/fog-of-war-chess-bots/blob/fa57975/research/report_package/FOLLOWUP_FINDINGS.md}{replay audit}
+records the controls and links to the game and analysis archives. No candidate from
+this campaign qualified for full-clock confirmation.
+
 \subsection{The leader as an external ablation}
 \plan{Greek Gift's replays are consistent with this architecture: slow mode at exactly
 1{,}000 positions counted our way, an engine-class evaluator, a view-keyed book, no
@@ -536,7 +569,13 @@ set the objective, requested successive implementations and comparisons, reviewe
 reported results, challenged conclusions about performance and chose which experiments
 to document in the shared repository and report.
 
-\paragraph{Daeho Lee} \textcolor{red}{[to write.]}
+\paragraph{Daeho Lee} directed the nine-study campaign on belief estimation,
+tactical decisions and search allocation. He set the research objectives,
+directed the staged comparisons against the existing team bots, and requested the
+game-derived follow-up to see whether effects from controlled tests carried over
+to real game positions. Section~\ref{sec:hidden-threat-followup} reports the
+sampling and reply-selection results, with the other investigations and their
+negative outcomes recorded in the linked evidence package.
 
 \subsection*{AI statement}
 \textcolor{red}{[AI statement for this work: the eBotI
@@ -545,6 +584,11 @@ say what the AI wrote and what you decided.]}
 We has used a combination of Claude Code and Codex to assist us in our project. 
 
 The assistants helped write code in faster languages that we were not proficient in. They wrote our test suite. Wrote the scripts necessary to organize local tournaments. Claude's research sub-agents helped us verify that our code accurately reflected the literature we referenced.
+
+For the campaign in Section~\ref{sec:hidden-threat-followup}, Codex substantially
+assisted with study designs and controls, wrote prototype and analysis code and
+tests, ran and archived the experiments, helped interpret the results, and drafted
+the report text.
 
 \clearpage
 \renewcommand{\thesection}{\arabic{section}}\setcounter{section}{0}
