@@ -787,39 +787,19 @@ support keeping the tested variants experimental. The research package preserves
 the staged decisions, source-linked results, and replay evidence for later checks.
 
 \subsection*{AI-use disclosure}
-The team used Claude Code and OpenAI Codex during implementation, evaluation, and
-writing. AI assistance included portions of tests and tournament tooling, technical
-implementation, and literature checking. The roles below reflect the team's
-project records and the contributions described above.
+We used Claude Code and OpenAI Codex in implementation, evaluation, and writing.
+AI tools helped with tests, tournament tooling, and literature checks. Claude Code
+assisted with eBotI variants and arena replay analysis. For version 5, it helped
+prepare replay data, train and export the belief network, integrate it into Python
+and C++, and diagnose why the unbounded model concentrated weight on too few
+positions~\cite{team-report-notes}.
 
-\paragraph{Initial bot, eBotI, and arena studies.}
-Claude Code assisted with implementation and experiments on eBotI and with arena
-analysis scripts and replay studies. It also helped compare the implementation
-with the cited literature. Ernesto set up the workflow, directed the experimental
-line and replay questions, maintained the experiment record, and reviewed and
-merged the changes described in his contribution statement.
-
-\paragraph{Stockfish line and learned belief.}
-For the version 5 experiments documented in the team's report notes, Claude Code
-assisted with gathering arena replays, building the dataset, training and exporting
-the networks, adding and verifying the Python and C++ integration, implementing tests,
-running the local network comparisons, and diagnosing the effective-sample-size
-collapse. Sammy set the goal and constraints, selected the direction, reviewed
-the outcomes, ran the long switch experiments, and decided whether to upload the
-bounded model~\cite{team-report-notes}.
-
-\paragraph{Equilibrium search comparisons.}
-Kevin set the objectives and directed successive comparisons for the two hybrids
-and subsequent growing-tree studies. He assessed the evidence against v4 and chose
-which results to document~\cite{team-pcfr-leaves,team-pcfr-roots}.
-
-\paragraph{Follow-up campaign and report integration.}
-Daeho set the research objectives and directed the sequence of tests and the
-game-derived follow-up. Codex substantially assisted with experimental design and
-controls, wrote prototype, test and analysis code, ran the experiments, checked and
-packaged the evidence, and helped interpret the outcomes. Codex also drafted and
-revised manuscript text, reconciled the GitHub and exported Overleaf sources, and
-checked the LaTeX build and layout~\cite{research-contributions}.
+Codex substantially assisted with the nine follow-up studies. It helped design the
+controls, wrote prototype and analysis code and tests, ran and archived the
+experiments, and helped interpret the results. It also drafted and revised report
+text, combined the GitHub and Overleaf drafts, and verified the LaTeX build.
+The individual contribution statements above give the corresponding human
+work~\cite{research-contributions}.
 
 \bibliographystyle{plain}
 \bibliography{refs}
