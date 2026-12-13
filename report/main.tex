@@ -3,10 +3,14 @@
 \usepackage[margin=1in]{geometry}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
 \usepackage{graphicx}
-\usepackage{hyperref}
+\usepackage[hidelinks]{hyperref}
 \usepackage{xcolor}
 \usepackage{caption}
 \usepackage{enumitem}
@@ -14,55 +18,86 @@
 \usetikzlibrary{arrows.meta,positioning}
 \usepackage{pgfplots}
 \pgfplotsset{compat=1.18}
+\input{glyphtounicode}
+\pdfgentounicode=1
 
-% Skeleton. Each \plan block is the brief for that section: what goes in, the numbers it
-% rests on, the source file. Replace with prose. Remove every \plan before submission.
-\newcommand{\plan}[1]{\begin{quote}\small\color{blue!60!black}#1\end{quote}}
 
-\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\title{Belief, Search, and Risk in Fog of War Chess\\
+  \large 6.7980 Topics in Multiagent Learning, Fall 2026\\
+  Final Project Report: Team Magnus Monte Carlsen}
 
-\title{Fog of War Chess: \todo{bot name/team?/title}
-  \large 6.7980 Topics in Multiagent Learning, Fall 2026 \\ Final Project Report: Team Magnus Monte Carlsen}
 \author{Ernesto Gomez \\ \texttt{ernestog@mit.edu} \and
         Sammy Krem \\ \texttt{skrem@mit.edu} \and
         Kevin Cheng \\ \texttt{kzcheng@mit.edu} \and
         Daeho Lee \\ \texttt{daeho0\_0@mit.edu}
         }
-\date{December XX, 2026}
+\date{December 13, 2026}
 
 \begin{document}
 \maketitle
 
 % ===========================================================================
+
+\begin{abstract}
+We built a Fog of War Chess agent that tracks positions consistent with its observations and
+selects moves using Stockfish values averaged across weighted positions, with an explicit
+penalty for exposing the king. Increasing the retained position set and improving the
+evaluator changed how we searched. Two shallow PCFR+ hybrids improved on their own controls
+while scoring 20.4\% and 33.3\% against frozen version 4. The version 5 belief network
+improved an offline belief diagnostic, and bounding its effect on the weights improved the
+local point estimate from 41.3\% for the unbounded variant to 54.4\% for the bounded variant.
+The bounded variant's interval against v4 includes parity. A separate nine-study campaign
+tested what happens between belief estimation and the chosen move. In six short-clock local
+replays, threat-biased sampling improved the estimate of risk within the retained position
+set, while its predictions of actual attacks scored slightly worse. A reply selector found
+additional hidden threats but chose the same move as the existing planner in all 11 matched
+offline comparisons. These results explain why a component improvement can leave the bot's
+decisions and playing strength unchanged.
+\end{abstract}
+
 \section{Introduction}
+Fog of War Chess hides opponent pieces outside the squares revealed by the referee.
+A player can therefore know which moves it can attempt without knowing whether a move
+leaves its king exposed on the true board. The course arena provided a common referee,
+public replays, and a fixed clock of 180 seconds plus two seconds per move.\footnote{\url{https://www.mit.edu/~6.7980/fow/}}
 
-Our project was a bot for the Fog of War chess arena.\footnote{\url{https://www.mit.edu/~6.7980/fow/}}
-We started from Obscuro~\cite{zhang2026obscuro} and were inspired by the decomposition made of partially observable games. 
-%Looking to specific strategies, Obscuro's ablations suggest that the evaluator was the strongest component, however they were run against adaptive opponents, whereas our arena is a pool of fixed, although updatable, bots.
-We built a similar position set, then the equilibrium search on top of it and a plain expected-value policy on top of it, and let the arena and a few hundred local matches decide between them. Throughout the project, we reviewed our arena losses to learn where our design was weakest. Additionally, we used the arena's public replays to train a model of where opponents' hidden pieces stand. 
+We started from Obscuro~\cite{zhang2026obscuro}. We separated the problem into forming a
+belief over positions from the history of views and actions, and choosing a move under
+that belief. On the first side, we progressed from a sampled set to a larger C++ position
+set, a one-ply opponent model, and a learned factor trained on public replays. On the
+second side, we compared a shallow equilibrium calculation with a policy that averages
+deeper Stockfish values across candidate boards. Expected-value search was stronger in
+our tested configurations. This is an empirical result about our implementations and
+compute budgets. The experiments leave open how a stronger equilibrium implementation
+would perform under comparable evaluation and time constraints.
 
-We broke the problem of the partially observable board into two sub-problems: keeping track of where the opponent's pieces might be (a belief over possible states), and choosing a move given that uncertainty. We treated these them separately and build the bot around that split:
-\begin{itemize}
-    \item For the first problem, the bot keeps every board position consistent with what it has observed and weights each by how likely the opponent's hidden moves were. The weights come from a one-ply Stockfish model of the opponent and, in the latest bot, from a small neural network trained on public arena replays to predict where hidden pieces stand.
-    \item For the second problem, we took two primary approaches. One computes an equilibrium strategy over the possible positions, using PCFR+ on a shallow subgame and later a reimplementation of Obscuro's search. The other picks the move with the best expected Stockfish evaluation across the possible positions, counting any move that exposes the king as a loss. The second won every comparison we ran. Against opponents that do not adapt, the guarantees of an equilibrium bought us nothing we could measure.
-\end{itemize}
+Three kinds of evidence support the report: arena replays that diagnose how the bot
+loses, comparisons with frozen bots that measure local game score, and matched offline
+tests that isolate individual mechanisms. Section~\ref{sec:bot} describes the bot.
+Section~\ref{sec:experiments} covers the experiments, including the component tests
+that followed the arena diagnostics.
 
-In the arena games we replayed, every loss ended the same way, with the king taken by a piece on a square we could not see, and the replays suggested several fixes. We tested many of them, from reweighting the belief to charging more for king risk, and nothing meaningfully changed the score. The one change that did help was the learned belief. Section~2 describes the bot and Section~3 the experiments: the comparison between the two approaches, the losses and the fixes, the learned belief, and what the strongest bot on the arena does differently.
+\section{Related work}
+Obscuro combines a position set, sampled subgame roots and growing-tree equilibrium
+search with learned evaluation~\cite{zhang2026obscuro}. We used its decomposition to
+organize both our simpler arena bot and the experiments that restored individual
+parts of the equilibrium pipeline. Parker, Nau, and Subrahmanian compared expectation
+with pessimistic search in Kriegspiel~\cite{parker2006overconfidence}. That comparison
+motivates measuring which allocation of a limited search budget works against the
+opponents at hand. Greek Gift, a leading bot in our arena snapshot, supplies a further
+replay-based comparison in Section~\ref{sec:greek-gift}.
 
-\todo{Restructuring. The sections below are the new outline. In each brief, every
-block separated by a blank line is one paragraph of the final text. The existing work
-follows the page break and stays there until it has been moved up.}
-
-% ===========================================================================
 \section{The bot}
-\plan{The latest bot, as one move: observation in, position set, weights, Stockfish
-over the weighted set, move out. Obscuro cited as the design this follows, with the one
-difference stated: the move is chosen by expected value, not by an equilibrium.}
+\label{sec:bot}
+At each turn the bot filters the position set, updates the candidate weights, evaluates
+moves in sampled positions with Stockfish, and chooses a move with a risk-adjusted
+weighted value. Figure~\ref{fig:architecture} shows this path and the equilibrium fallback.
 
 \begin{figure}[h]
 \centering
 \resizebox{\textwidth}{!}{\input{figures/architecture}}
 \caption{One move. The dashed path is used when Stockfish is unavailable.}
+\label{fig:architecture}
 \end{figure}
 
 \subsection{The set of possible positions}
@@ -84,11 +119,12 @@ the same update in a few microseconds per position, 25{,}000 positions in 60 ms 
 development machine, and holds the set up to a cap of 200{,}000. It generates moves under
 the referee's rules. Tests compare it with the referee on 2{,}000 positions and with the
 Python set over whole games, where the two hold the same positions with the same weights
-after every ply. With the exhaustive set the true position is present at 93\% of
+after every ply. With the larger C++ set the true position is present at 93\% of
 decisions. The Python implementation remains as the fallback when the helper cannot be
-built or stops answering. We tested no further variant of this component.
+built or stops answering. The cap can still discard the true position.
 
 \subsection{Which positions are likely}
+\label{sec:weights}
 We evaluated three ways of assigning probability to the positions in the set. The baseline
 is the uniform distribution, under which every consistent position counts equally. The
 second is a model of the opponent's move choice. Each parent position is searched by
@@ -98,17 +134,19 @@ the hidden move that produced it. The third multiplies those weights by a factor
 convolutional network, trained on public replays to predict the opponent's piece on each
 hidden square.
 
-\plan{What it buys: the move actually played is 2.05 times as likely as under uniform, on 4{,}783
-arena moves.
 
-What it cannot know: it judges hidden moves as ordinary chess, as if the opponent saw the
-board, and it describes good play in general, not the arena's opponents. The public replays
-record the true board, so where hidden pieces stand can be learned from the opponents we
-face.
+On 4{,}783 opponent moves from 125 arena games, the Stockfish-based model assigned
+the observed move 2.05 times the probability assigned by uniform odds, on average
+under the replay study's likelihood comparison. The model evaluates each hypothetical
+board with full board visibility. Treating an opponent as a noisy optimizer gives a
+usable Bayesian update, while the arena replays provide a way to learn patterns specific
+to the opponents we actually face~\cite{team-approaches}.
 
-The belief net in one paragraph: a small convolutional network over what we have observed,
-seven-way prediction per hidden square, trained on 11{,}934 public games, 0.356 nats per
-hidden square and 70\% top-1 held out. Architecture and training in Appendix A.}
+The belief network takes the player's observation history and predicts seven classes
+per hidden square: empty of opposing pieces, or one of the six opposing piece types.
+It trains on 11{,}934 public games, using full boards as labels. This applies the
+course's lecture on decision-time planning with a learned belief (lecture~9).
+Appendix~\ref{app:belief-net} gives the architecture, data split and held-out metrics.
 
 For play, batch normalization is folded into the convolutions and the network runs in NumPy
 in about 2 ms. It is evaluated once per decision. Each position in the set then receives a
@@ -131,85 +169,87 @@ plus $(1-r)$ times that mean. In its first form the rule counted every position 
 six times if our king is attacked in it. In its second form the weights of the belief
 enter both the mean and the risk.
 
-\plan{The rule: 256 positions drawn by weight, each classified as legal, losing the king,
-or fog-only castling; the 64 heaviest searched with MultiPV to depth 12 by two engines
-sharing the time; value $\tanh(cp/600)$, so $-1$ is lost and $+1$ won. The sixfold weight on positions with our king attacked was
-fitted so that predicted king losses match realised ones.
 
-The fog corrections Stockfish does not know: stalemate loses, castling out of check, the
-99-ply draw, the repetition rule when ahead, the fallback move, the clock rule
-$\min(\text{rem}/30+0.8\,\text{inc},\ \text{rem}/5)$ with the belief update charged to the
-move.
+The weighted search considers a draw of 256 positions and uses two engine processes
+to evaluate up to the 64 heaviest drawn positions with MultiPV, targeting depth 12
+as the clock allows. It maps a centipawn score $c$ to $\tanh(c/600)$. The search handles
+fog-specific king exposure, castling and terminal conditions outside Stockfish, and
+keeps a fallback move. With remaining time $R$ and increment $I$, its target budget
+for a turn is $\min(R/30+0.8I,R/5)$, including the belief update. The bot also includes
+a repetition rule used when ahead~\cite{team-bot}.
 
-What this replaced and why it gives up little: the first bot's static evaluator, material
-plus 0.05 a visible square through $\tanh(x/5)$, saw no tactics. In the depth-two game the
-opponent already sees its own pieces and can tell our positions apart, so the only thing
-that search hides is our next move. Stockfish shows it that move too and otherwise solves
-the same problem deeper with a real evaluation.}
+The original leaf evaluator used a material score plus 0.05 per visible square, with
+the total $x$ mapped through $\tanh(x/5)$. The deeper evaluations allocate the clock
+to tactics on individual boards. Their full-information continuation values can
+still assume distinctions unavailable to a player acting through the fog. The
+observation-conditioned tests in Section~\ref{sec:hidden-threat-followup} examine
+one consequence of that approximation.
+
 
 \subsection{The equilibrium alternative}
-\plan{The depth-two game: up to 200 positions as chance outcomes, one information set for
-us, opponent information sets keyed by its observation, legal replies, leaves scored by the
-static evaluator. Alternating PCFR+, last iterate, Nash gap of the subgame below $10^{-3}$.
-}
+The original depth-two game uses up to 200 sampled starting positions as chance
+outcomes. Our first move is chosen in a single information set. Opponent replies
+are grouped by the observations available to the opponent, and the leaves use the
+static evaluator. Alternating predictive counterfactual regret minimization
+(PCFR+) computes a strategy in this restricted game. The bot takes its action
+from the final iterate.
 
-This game was the complete search of our first bot. It remains the fallback of every later
-one when Stockfish is unavailable. We made three attempts to restore an equilibrium search
-as the main line, each closer to Obscuro: Stockfish depth-1 values at the leaves of this
-game, posterior weights on its roots, and a reimplementation of Obscuro's full pipeline.
-Each beat its own control and lost to the expected-value rule (Section~3.1).
+This game was the complete search in version 2 and remains the fallback when
+Stockfish is unavailable. We tested three routes back to equilibrium search:
+better leaf values, posterior weights on the roots, and a growing-tree
+implementation of Obscuro's pipeline. Section~\ref{sec:equilibrium-results}
+reports the comparisons. Table~\ref{tab:versions} summarizes the arena uploads.
 
-\plan{One sentence introducing the table: the four uploads and what each changed.}
 
-\begin{table}[h]
+\begin{table}[tbp]
 \centering
-\caption{What changed at each upload, and the arena record of each. Scores are against a
-rating-matched pool and are not comparable across rows (the rating column is). Game log of
-2026-12-11.}
-\begin{tabular}{llrrrr}
+\small
+\caption{Arena uploads and records from the December 11 snapshot. The opponent pool
+changes across rows. A dash indicates that the snapshot does not give an ending rating.}
+\label{tab:versions}
+\begin{tabularx}{\linewidth}{@{}l l X r r r@{}}
 \toprule
-Upload & Change & W--D--L & Games & Score & Rating at end \\
+Version & Upload & Change & W--D--L & Score & Rating \\
 \midrule
-Nov 11 & Depth-two PCFR+ game, material leaves & 210--19--331 & 560 & 0.39 & \textcolor{red}{[?]} \\
-Nov 13 & Stockfish evaluation on 64 sampled positions & 32--4--40 & 76 & 0.45 & \textcolor{red}{[?]} \\
-Nov 14 & Opponent-model weights, full set in C++ & 1414--71--1153 & 2638 & 0.55 & 1830 \\
-Nov 28 & Belief net on the weights (live) & 907--50--725 & 1682 & 0.55 & 1765 \\
+2 & Nov 11 & Depth-two PCFR+, material leaves & 210--19--331 & 0.39 & \textemdash \\
+3 & Nov 13 & Stockfish over sampled positions & 32--4--40 & 0.45 & \textemdash \\
+4 & Nov 14 & Opponent weights and larger C++ set & 1414--71--1153 & 0.55 & 1830 \\
+5 & Nov 28 & Bounded belief-net factor & 907--50--725 & 0.55 & 1765 \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
-% ===========================================================================
 \section{Experiments}
-\plan{How every match in this section was played: the local harness pauses the waiting
-bot, plays both listing orders with alternating colours, and uses each upload frozen with
-checksummed files as a fixed opponent. Notation: score is wins plus half the draws over
-games; W--D--L; 180+2 is the arena clock, 36+0.4 and 60+1 the scaled-down local clocks.
+\label{sec:experiments}
+We compared variants with frozen bots whose source and uploaded files are tracked in
+the version log~\cite{team-versions}. The local harness pauses the waiting bot during
+the other bot's turn. The controlled hybrid matches balance listing order and alternate
+colors. We write $B+I$ for a clock of $B$ seconds initially and $I$ seconds per move.
+The arena uses $180+2$. Many local matches use $36+0.4$ or $60+1$.
 
-What a match can show: the binomial standard error is 0.064 at 60 games, 0.041 at 150,
-0.031 at 240. The bot against its own code scored 0.515 over 1{,}000 games at 36+0.4,
-White 0.547. A three-point difference needs about 2{,}200 games, and one machine plays 150
-a day at 60+1, so small changes are decided on the arena.
+Game score is $(W+D/2)/n$. Unless stated otherwise, the intervals on local match scores
+are approximate: they use a binomial-style standard error near
+$\sqrt{\hat p(1-\hat p)/n}$ and treat games as independent. Repeated opening patterns
+can reduce effective independence. A self-match at $36+0.4$ gave the working side
+0.515 over 1{,}000 games, with White at 0.547. Near parity, 60 games give a standard
+error of roughly six percentage points. A change of a few points requires stronger
+evidence than these small screens provide. Replays measure prediction and decisions
+in a different way, and each replay analysis below names its own sample.
 
-Two rules for the rest of the section: every variant has a control on the same machine and
-day, and catastrophes are counted rather than averaged, because a per-move metric once
-favoured a variant by 11\% that lost 5--9.}
-
-Each comparison used 120 local games at 36+0.4, with 60 games in each listing order
-and alternating colours within each order. Four games ran concurrently on an eight-core
-Apple M1 Pro with 16 GiB of RAM, and the waiting bot's process group was paused.
-Parameters stayed fixed during each match. The results below are from the candidate's
-side. Score is $(W+D/2)/120$, and the approximate 95\% intervals use the binomial
-standard error described above. Neither hybrid was uploaded to the arena.
-All 480 games finished without forfeits or protocol warnings. The configurations and
-compact result records are documented in the repository's \texttt{docs/experiments/}
-directory.
-
-\subsection{Equilibrium search against opponents that do not adapt}
+\subsection{Equilibrium search at a fixed clock}
+\label{sec:equilibrium-results}
 The two shallow PCFR+ hybrids improved on their respective controls but both lost to
 frozen version 4. The first changed the leaf evaluator, and the second changed the
 probabilities of the hidden boards at the roots of the same game. These comparisons
 test whether the depth-two equilibrium search can become competitive with the
 expected-value Stockfish policy by improving either its values or its belief.
+
+Each comparison used 120 local games at $36+0.4$, with 60 games in each listing order
+and alternating colors. Four games ran concurrently on an eight-core Apple M1 Pro
+with 16 GiB of RAM, and the waiting bot's process group was paused. Parameters stayed
+fixed during each match. All 480 games finished without forfeits or protocol warnings.
+Neither hybrid was uploaded to the arena. The configurations and compact result
+records are documented in the team repository~\cite{team-pcfr-leaves,team-pcfr-roots}.
 
 \begin{center}
 \small
@@ -277,204 +317,291 @@ comparison, so no 180+2 strength match followed. Together, the two experiments
 support better evaluation and posterior weights within this shallow solver while
 leaving version 4 as the stronger tested move-selection policy.
 
-\plan{Obscuro's full pipeline: roots to a minimum information-set size, KLUSS histories, the
-one-sided growing tree, PCFR+ with safe resolving, purified play; Python then C++;
-370k--750k nodes a move at 180+2; 0--10, 1--9, 3--7, with the caveats (matches stopped
-early, four engines against two, a loaded machine).
 
-The reading: an equilibrium guarantees the game value against every opponent and exploits
-none. The arena's bots agree with full-sight Stockfish 34\% of the time, as ours does, and
-play the same against anyone, so the guarantee buys nothing here while its price is a
-depth-1 evaluator at a million leaves against depth 8--12 on 64 positions. Parker et al.\
-found the same in Kriegspiel; Obscuro's own ablations put the evaluator above every search
-component (81.9 vs 53--70).}
+\subsubsection{Growing-tree search}
+The experimental eBotI line also implemented a larger portion of Obscuro's pipeline:
+belief-sampled starting histories, a one-sided growing tree, regret-based updates
+and safe-resolving machinery. Its C++ tree explored about 370{,}000--750{,}000 nodes
+per turn in runs at the full clock. Three short configurations finished 0--10,
+1--9 and 3--7 against v4~\cite{team-approaches}. Engine counts differed in some runs,
+and some tests ended early or overlapped on a loaded machine. These results provide
+a practical reason to retain the stronger tested bot. They leave the effect of a
+matched tree budget open. One plausible trade-off is that many shallow leaf calls
+consume time that v4 gives to deeper, tactical per-board searches.
 
 \subsection{Where the games are lost}
-\plan{The finding: in 150 arena games replayed, every loss ends with the king taken from a
-square we could not see (settle 83--4--63 against 82--4--64 and name the set). Among the
-26 losses to lower-rated bots a safe move existed in 24.
+\label{sec:loss-analysis}
+In the 150-game loss-pattern study reported in the experiment log, all 63 recorded
+losses involved an attacker outside the bot's view. Among 26 losses to lower-rated
+opponents, the reconstructed true board admitted a safe move in 24. A separate
+fatal-move analysis replayed games through the v4 belief. At 87\% of 40 fatal king
+moves, the true position was still among the candidates. The selected move exposed
+the king in a median 12\% of the belief mass, while the safest alternative had a
+median of 0.1\%. The bot selected the least-risky move in 15\% of these cases.
+Moves assigned 3--10\% risk lost the king 15\% of the time in that analysis. At
+assigned risk above 10\%, the observed rate was 22\%~\cite{team-approaches}.
+These are descriptive replay diagnostics. A move that was safe on the hidden true
+board may have looked risky from the player's observation.
 
-The belief knew: the true board was in the set at 87\% of the 40 fatal king moves. The
-chosen move lost the king in a median 12\% of the weight, the safest alternative in 0.1\%.
-The least risky move was chosen 15\% of the time.
-
-The risk estimate under-predicts in the tail: moves rated 3--10\% died 15\% of the time,
-moves above 10\% died 22\% (bucket counts).
-
-The exchange rate: the value prices a lost king like a lost position, and Stockfish scores
-a rook down as hopeless, so a 12\% death is cheap beside +0.3 on the rest of the belief.
-
-The material goes first: 9.3 points a game to unseen captures (541 in 150 games) against
-the leader's 7.8. The gap is quiet moves, 0.63 vs 0.22 pieces a game moved onto an unseen
-attack and 1.39 vs 0.51 left undefended under one. Captures into the fog cost both sides
-4.7 and pay back. The knight-recapture game as the example: two natural hidden moves that
-uniform weights counted as one in thirty each.}
+Many games deteriorated before the capture of the king. Our v4 material-loss study
+counted 541 captures by unseen pieces in 150 games, worth 9.3 material points lost
+per game. The figure for Greek Gift was 7.8. The gap came primarily from quiet moves:
+pieces moved onto an unseen attack 0.63 times per game for v4 and 0.22 for Greek Gift.
+Pieces left undefended under an unseen attacker occurred 1.39 and 0.51 times per
+game, respectively~\cite{team-material-leaks}. These observations motivated testing
+both the weights assigned to dangerous positions and the price the search charged
+for choosing a risky move.
 
 \subsection{Pricing the king and sharpening the belief}
-\plan{The two hypotheses the replays raise: the bot walks into attacks because they are
-priced too low, and the weights put too little on the position where the attacker stands.
-One sentence on the table.}
 
-\begin{table}[h]
+We tested changes to the way the bot scores king exposure and to the way the belief
+allocates probability. Table~\ref{tab:ablations} records representative results. A
+capture bonus, a hanging-piece penalty and a credit for ambushes all finished within
+one standard error of the harness's self-match score over 1{,}000 games per setting.
+
+\begin{table}[tbp]
 \centering
-\caption{Changes tested against the frozen Stockfish bot. Score counts a draw as half.
-SE is the binomial standard error. Rows under the detection floor of Section~3 are marked.}
-\begin{tabular}{llrrl}
+\small
+\caption{Selected local comparisons against frozen Stockfish controls. Scores use
+half credit for a draw. Different clocks and test configurations limit comparison
+across rows. The short historical runs are descriptive screens.}
+\label{tab:ablations}
+\begin{tabularx}{\linewidth}{@{}X l r l@{}}
 \toprule
-Change & Clock & Games & Score $\pm$ SE & Reading \\
+Change & Clock & Games & Score \\
 \midrule
-Control (no change) & 60+1 & 150 & $0.46 \pm 0.04$ & baseline \\
-384 scored positions instead of 64 & 36+0.4 / 180+2 & 18 / 10 & 0.25 / 0.40 & short matches \\
-CVaR aggregation & 180+2 & 14 & 0.36 & short match \\
-Exact king risk over the full set & 180+2 & 13 & 0.54 & short match \\
-Empirical king hazard & 180+2 & 87 & $0.49 \pm 0.05$ & parity \\
-Lost king priced $5\times$ a lost position & 60+1 & 64 & $0.41 \pm 0.06$ & parity to worse \\
-Safe move whenever one exists & 60+1 & 33 & $0.41 \pm 0.09$ & stopped \\
-Material left to unseen attackers priced & 60+1 & 150 & $0.43 \pm 0.04$ & parity \\
-Capture bonus / hang penalty / ambush credit & 36+0.4 & 1000 each & 0.51 / 0.50 / 0.49 & within 1 SE of self-match \\
-Belief net, no floor & 36+0.4 & 120 & $0.41 \pm 0.04$ & worse \\
-Belief net, floor 5:1 (live) & 36+0.4 & 240 & $0.54 \pm 0.03$ & likely better, not shown \\
+Control with no change & $60+1$ & 150 & 0.46 \\
+384 scored positions instead of 64 & $36+0.4$ / $180+2$ & 18 / 10 & 0.25 / 0.40 \\
+Lower-tail value aggregation (CVaR) & $180+2$ & 14 & 0.36 \\
+Exact king risk over the full set & $180+2$ & 13 & 0.54 \\
+Empirical king hazard & $180+2$ & 87 & 0.49 \\
+Lost king priced at five times a lost position & $60+1$ & 54 & 0.44 \\
+Safe-first move selection & $60+1$ & 33 & 0.41 \\
+Penalty for leaving material to unseen attackers & $60+1$ & 150 & 0.43 \\
+Capture bonus, hang penalty, and ambush credit & $36+0.4$ & 1{,}000 each & 0.51 / 0.50 / 0.49 \\
+Belief net with unbounded factor & $36+0.4$ & 120 & 0.413 \\
+Belief net with factor bounded to 5:1 & $36+0.4$ & 240 & 0.544 \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
-We tested seven changes to the second rule that price risk differently: the exact king
-risk over the full set, an empirical king hazard, a lost king priced at five times a lost
-position, a rule that plays a safe move whenever one exists, a price on material left to
-unseen attackers, a wider set of scored positions, and CVaR aggregation. None raised the
-score against the unchanged rule (Table~2). A capture bonus, a penalty for
-hanging pieces and a credit for ambushes scored 0.51, 0.50 and 0.49 over 1{,}000 games
-each, which is within one standard error of the self-match.
+The safe-first rule exposed a limit of acting at the fatal decision. In 18 of its 19
+losses in a local run, every available move carried risk under the model. The empirical
+hazard was fit to the moves the bot had accepted and under-predicted risk on rejected
+moves by a factor of four to ten. A penalty on material exposed to hidden attackers
+reduced average material loss from 10.0 to 8.9 points in its comparison, while game
+score remained close to the control's~\cite{team-approaches,team-report-notes}.
 
-\plan{Pricing the king: exact risk over the full set, the empirical hazard (fitted on
-accepted moves, under-predicts 4--10$\times$ on rejected ones), the king at five times a
-lost position, the safe-first rule (no zero-risk move at 18 of 19 fatal decisions against
-this opponent), the material price (mechanism worked, 10.0 $\to$ 8.9 points a game, score
-unmoved), breadth and CVaR (effective sample size of the weights 1--50, pessimism over
-nature favours passive moves).
+Reweighting checks and captures left the opponent model's replay likelihood near
+twice uniform. A model that removed pieces hidden from the opponent fit the 4{,}783
+moves worse than the original model (1.17 versus 2.05 times uniform). Reducing the
+multiplier on king-attacked boards from six to one changed the selected move at
+18 of 1{,}393 decisions on fixed engine evidence. Adding a separate threat weight
+changed 73 decisions, without an observed improvement in that analysis. These tests
+focused attention on the low-weight tail where the hidden attacker sits.
 
-Why none of it could work: at the fatal decisions the opponent leads by 8 points on
-average. 24 of 28 losses were below $-0.5$ six moves earlier, as were 16 of 20 of the
-control's. The price is charged after the game is lost.
-}
-
-Three changes to the opponent model did not improve it. Raising the probability of checks
-and captures left its fit to observed play at about 2.0 times uniform. A model in which
-the opponent chooses its move without seeing our pieces fit 4{,}783 observed moves worse
-than the standard model (1.17 against 2.05 times uniform). Lowering the weight on positions
-in which our king is attacked from 6 to 1, together with an added weight on threats,
-changed the chosen move at 18 of 1{,}393 decisions.
-
-\plan{Why: the belief is calibrated on average. The tail where the attacker sits carries 2\% of
-the weight, and no reweighting of a one-ply model moves it an order of magnitude.}
 
 \subsection{A belief learned from replays}
-\plan{The finding: the net is the one change that scored above its control, 124--13--103
-(0.54) over 240 games against the frozen Stockfish bot, and the gain is in ordinary
-decisions, not at the fatal move.
+\label{sec:belief-results}
 
-Offline, alone it equals the opponent model (mean weight on the true position 0.177 vs
-0.191 on 946 arena decisions); multiplied in at $\tau=0.3$ it reaches 0.233. At $\tau=0.5$
-the log-score falls, because per-square odds are multiplied as if independent and the
-product is overconfident.
-}
+The network of Section~\ref{sec:weights} applies an idea from lecture~9 of the course, planning at
+decision time with a learned belief over hidden state. We evaluated it in two stages, first
+offline against the true boards recorded in the replays and then in matches against the
+frozen bot without it.
 
-The network factor requires a lower bound. Without one the weights concentrate on few
-positions, and the bot scored 0.41 over 120 games against the same bot without the network
-(48 wins, 3 draws, 69 losses). With the factor bounded so that no position loses more than
-5 to 1, it scored 0.54 over 240 games (124 wins, 13 draws, 103 losses). A temperature of
-0.5 in place of 0.3 lowered the log-score of the true position.
+Offline, our side of 30 arena games (946 decisions) was replayed through the belief update,
+and each weighting was scored by the weight it gives the true position. Uniform weights
+give 0.133 on average and the opponent model gives 0.191. The network alone gives 0.177, so
+by itself it does not improve on the opponent model. The product of the two at $\tau=0.3$
+gives 0.233 (Figure~\ref{fig:belief-ablation}, left). The two sources are complementary. The opponent model judges
+whether a hidden move was a good move, and the network judges whether the resulting
+arrangement resembles where arena opponents keep their pieces. A first network trained on
+the 7{,}940 games of a single team overfitted after four epochs and was weaker in this
+comparison, so the network in play is the one trained on the games of every team.
 
-\plan{Effective sample size without the floor 0.022 vs 0.050 of the set: the search
-sees a third as many distinct positions. The floor's effect is 2.4 SE, the gain over the
-control 0.8 SE. The king-attack tail is unchanged at 13.5\%.}
+The temperature has a narrow useful range. From $\tau=0.3$ to $\tau=0.5$ the mean weight on
+the true position still rises, from 0.233 to 0.245, but the mean log weight falls from
+$-3.89$ to $-4.19$. The belief is then right slightly more often and wrong by much more.
+The cause is the form of the score, which sums the log probabilities of the squares as if
+they were independent. Hidden pieces are correlated, so the sum overstates the evidence,
+and a larger $\tau$ amplifies the overstatement.
+
+The first match showed a second effect of the same overconfidence. With the unbounded
+factor at $\tau=0.3$ the bot scored 0.41 over 120 games (48 wins, 3 draws, 69 losses, 95\%
+interval 0.33 to 0.50, $p=0.049$ against parity). A replay of those games located the cause
+in the effective sample size of the weights. As a share of the set, its median fell from
+0.050 under the opponent model to 0.022 (Figure~\ref{fig:belief-ablation}, right). For sets of 10{,}000 positions
+or more it fell from 769 positions to 66. The search draws its 256 positions by weight, so
+it scored far fewer distinct positions. The share of decisions in which our king was in
+fact attacked while the belief put less than a fifth of its weight on attacked positions
+rose from 9.4\% to 13.9\%.
+
+The bound of Section~\ref{sec:weights} limits the factor to a ratio of 5 to 1 between any two positions.
+It restores most of the sample size (0.041 of the set) and lowers that share to 11.5\%. Two
+further matches of 120 games gave 0.54 and 0.55. Pooled, the bot scored 0.54 over 240 games
+(124 wins, 13 draws, 103 losses, interval 0.48 to 0.60, $p=0.16$), and the four blocks of
+60 games lie between 0.53 and 0.55. The difference between 0.41 and 0.54 is about 2.4 standard errors under the
+match assumptions. The bounded variant's interval against frozen v4 contains
+parity, and the same harness gives 0.515 to a bot that plays its
+own frozen copy over 1{,}000 games (Section~\ref{sec:experiments}). The excess over that baseline is three
+points, or 0.8 standard errors.
+
+The network left the tail metric in Section~\ref{sec:loss-analysis} essentially unchanged. On the arena games the share
+of king attacks that the belief underweights is 13.5\% with and without the bounded
+network. The offline improvement was concentrated in ordinary decisions. In the arena snapshot,
+both versions scored about 0.55. The opponent pool changed between uploads, so these
+records provide context for the local comparison (Table~\ref{tab:versions})~\cite{team-report-notes,team-versions}.
 
 We also trained a second network that receives the current set of possible positions as
 input, and derived from it a scorer of whole boards. With that scorer in place of the first
 network's factor, the bot scored 0.449 over 400 games at 36+0.4 against the bot that uses
 the opponent model alone (174 wins, 11 draws, 215 losses, 95\% interval 0.401 to 0.497).
 Training on twice the data lowered the held-out loss per square from 0.2816 to 0.2704.
-That model was not played.
+The model trained on the larger dataset was evaluated offline.
 
-\plan{The arena record of the upload in one sentence.}
-
-\begin{figure}[h]
+\begin{figure}[tbp]
 \centering
-\input{figures/belief_ablation}
-\caption{Left: weight given to the true position under each weighting, 946 arena
-decisions. Right: effective sample size as a share of the set, 4{,}665 local decisions,
-with the match score of the two settings that were played.}
+\resizebox{\linewidth}{!}{\input{figures/belief_ablation}}
+\caption{Left: weight assigned to the true position on 946 arena decisions. Right:
+effective sample size as a share of the set on 4{,}665 local decisions, with the
+match scores of the two settings evaluated in games.}
+\label{fig:belief-ablation}
 \end{figure}
 
-\subsection{Follow-up tests on hidden threats}
+
+\subsection{Controlled follow-up studies on belief, decisions, and search budget}
 \label{sec:hidden-threat-followup}
 
-The belief-net results raise two questions about the remaining losses: can the bot
-estimate the risk in its current belief more accurately, and does a more thorough
-look at hidden replies change the move it selects? We tested these questions in a
-separate research campaign and audited the results on six short-clock local games
-between the existing experimental bot, \texttt{eBotI}, and frozen version 4.
+The arena replays exposed a chain of failures that a match score alone cannot locate.
+A dangerous position can carry too little belief weight. A plausible threat can be
+pruned from a reply list. Additional search can identify that threat while leaving
+the selected move unchanged. We used frozen v4 and the team's existing eBotI planner
+to study those steps separately. The campaign specified nine small interventions.
+Each prototype had its own comparison, such as a static mixture for opponent
+adaptation, ordinary sampling for risk estimation, or a fixed root quota for
+the computation test. Appendix~\ref{app:research-studies} gives the complete ledger
+of tested questions and outcomes~\cite{research-package,research-methods}.
 
-In an exploratory replay analysis, we compared ordinary sampling with a proposal
-that samples more often from positions with hidden king attacks and corrects for
-that bias with importance weights. At 64 draws, squared error against the retained
-belief's attack probability fell from $8.91\times10^{-5}$ to $4.81\times10^{-5}$.
-Against the replay labels for whether a move left the king open to an unseen
-attack, the Brier score rose from 0.00679 to 0.00691, with four positive labels
-among 428 compatible decisions.
-This test distinguishes estimation error within a belief from errors in the
-belief itself. The proposal inspects the full retained set to find threats, so the
-comparison measures estimation quality at a fixed draw count.
+\paragraph{Evaluation design.}
+We first checked the intended mechanisms on restricted games or labeled referee
+fixtures. We then used observation-only synthetic histories for replay screens. The
+canonical set contained 72 games in 36 pairs with colors swapped, and both games in
+each pair stayed in the same split. Actual hidden boards were reconstructed for
+retrospective scoring. The main follow-up replayed six fresh short-clock local games
+in three seed/color pairs between frozen v4 and default eBotI at $24+0.1$, with a
+100-ply cap. The experimental selector was off during collection. The small, local
+sample supports descriptive comparisons, with limited coverage of rare attacks and
+no estimate of competitive strength~\cite{research-methods,research-followup}.
 
-We also reserved one of three reply slots in eBotI's existing planner for an
-otherwise omitted reply that creates an unseen king threat, when the reply list
-contained no such threat. The change found additional threats at seven of 51
-scored replay positions. In all 11 matched offline comparisons with common
-fixed-depth Stockfish evaluations, the two selectors chose the same move and had
-the same estimated regret. The result measures decision changes at the tested
-positions. The full nine-study campaign, including the null result for adaptive
-allocation under a matched search quota, is documented in the
-\href{https://github.com/smhgeo422/fog-of-war-chess-bots/blob/fa57975/research/report_package/README.md}{research evidence package}.
-The \href{https://github.com/smhgeo422/fog-of-war-chess-bots/blob/fa57975/research/report_package/FOLLOWUP_FINDINGS.md}{replay audit}
-records the controls and links to the game and analysis archives. No candidate from
-this campaign qualified for full-clock confirmation.
+\paragraph{Belief estimation and prediction.}
+Rare threats can be missed even when the current belief contains them. We used
+importance sampling to draw more often from positions in which the contemplated
+move would leave the king open to an unseen attack. Each draw is then corrected by
+the ratio of the original belief probability to its proposal probability. The
+ordinary and threat-biased estimators used 64 draws each. The first replay screen
+and the follow-up's scheduled sample caught zero positive attack labels. We then
+checked all compatible plies in the six local games as an exploratory coverage
+audit. On 428 such decisions, mean squared error against the exact attack probability
+in the retained set fell from $8.91\times 10^{-5}$ to $4.81\times 10^{-5}$. When
+scored against the actual attack labels, Brier loss rose from 0.006791 to 0.006906,
+with only four positives. The experiment shows a reduction in sampling error
+conditional on the retained set. Improving predictions of actual attacks also
+depends on the quality of that set and its weights. The proposal used a scan of
+the retained set to compute threat indicators, so the comparison matches draws
+and leaves live compute cost open.
 
-\subsection{The leader as an external ablation}
-\plan{Greek Gift's replays are consistent with this architecture: slow mode at exactly
-1{,}000 positions counted our way, an engine-class evaluator, a view-keyed book, no
-blindness model.
+We also evaluated a class-conditioned predictor of losses of undefended pieces
+to unseen attackers. Its game-mean Brier loss on the fresh replays was 0.004399
+versus 0.003721 for the constant training-rate predictor. All three pairs favored
+the constant. The primary noncapture comparison contained only one positive
+among 295 actions. This put a practical limit on claims about the current model's
+transfer~\cite{research-followup}.
 
-What differs: a zero-risk move whenever one exists at 97\% of decisions against our 93\%;
-the king onto an attacked square in 1.1\% of king moves against our 6.1\%; 17 of our 54
-losses to it had a zero-risk move, 1 of its 11.
+\paragraph{Observation-conditioned replies.}
+On a bounded tactical fixture, two possible hidden boards could require different
+escapes. A policy that could condition on its future observation had zero mean
+regret, while a fixed continuation scored 0.125 across eight restricted roots.
+Here regret is the value gap between the best allowed starting move and the move
+chosen, under the same reference evaluation. The example motivates a small test
+inside the team's existing eBotI planner, which already groups continuations by
+observation. We reserved at most one of the three reply slots for a legal,
+otherwise omitted reply that creates an unseen king threat. This happened only
+when the current list had no such reply. The comparison fixed the reply count,
+and the experimental scan had a deadline fallback.
 
-Its 33 versions over 17{,}314 games as a list: book and clock rule 0.58 $\to$ 0.66,
-draining the clock 0.66 $\to$ 0.77, material discipline 0.74 $\to$ 0.83, the safe-first
-rule 0.83 $\to$ 0.89, nothing since. Against the staff bot 0.25, 0.65, 0.82, 0.82, 0.82,
-0.91 across those versions; ours 0.44.
+The selector changed 18 of 32 reply sets on controlled fixtures. All eight
+color-specific cases chose the same starting move as the original selector.
+In the fresh local replay audit, it changed a reply set in seven of 51 positions
+with compatible engine tables. All 11 matched comparisons shared fixed-depth
+Stockfish evaluations and selected the same starting move under both selectors.
+Their regret relative to the deeper, truncated reference was also identical.
+This is a direct result about the tested decision rule. Improving the reply
+list alone left the observed decisions unchanged~\cite{research-stage5,research-followup}.
 
-The candidate built in that order: 0.897 against the frozen earlier bot against the
-control's 0.847, 150 games each, 1.3 SE, suggestive. Why it was not uploaded: an untested
-upload costs rating.}
+\paragraph{Allocation under an equal search quota.}
+The early computation screen suggested that a near-tie might benefit from evaluating
+one more root, but evaluated only eight decisions and reused some roots in its
+reference. We reran the comparison with new seeds, reference worlds disjoint from
+the worlds searched in each decision, and the same number of optional roots per
+arm. The revised allocator discounted estimates that depended heavily on one of
+the initially evaluated roots. It and the earlier rule each scored 351 roots
+on the ordinary holdout. Out of 24 paired blocks, 23 tied and one had higher regret
+under the revision. On the shifted holdout, 23 tied and one improved. The optional
+root changed the selected action on only seven of 83 ordinary-holdout decisions.
+The revised rule therefore stayed experimental~\cite{research-stage5}.
 
-% ===========================================================================
+These studies tested concrete extensions of the existing team bot and clarified
+why gains measured at one stage can disappear at the next. They also yielded
+reusable referee cases, separated replay features and labels, and archived run
+records. No prototype met the campaign's full-clock confirmation criterion. The
+version 5 arena upload and its belief-net training were a separate line of work.
+
+\subsection{What we learned from Greek Gift's replays}
+\label{sec:greek-gift}
+We compared 179 public replays of Greek Gift v30 with our v4 comparison set.
+Greek Gift stepped onto an attacked square on 1.1\% of king moves, compared with
+6.1\% for v4. It also lost fewer points to unseen captures, and its wins typically
+built a material lead before the king capture. In a separate replay analysis that
+used our reconstruction of each bot's belief, Greek Gift chose an estimated
+zero-risk move at 97\% of the decisions where one existed. The corresponding
+estimate for v4 was 93\%~\cite{team-greek,team-approaches}.
+
+Greek Gift's version history offers additional clues. In successive versions,
+changes in opening repertoire and clock usage preceded lower material exposure and
+fewer fatal king moves. For example, its reported score against the fixed instructor
+bot rose from 0.25 in v1 to 0.65 in v2 and 0.91 in v25, over 104, 358 and
+450 games respectively~\cite{team-greek-versions}. These are observations from a
+different bot with multiple changes between versions. They motivated our safe-first
+and material-risk tests, whose local outcomes are reported in
+Table~\ref{tab:ablations}.
+
 \section{Conclusion}
-\plan{What raised the score: a strong evaluator over sampled positions, a quantal-response
-opponent model as the weights, the full exact set. What did not: an equilibrium over a
-depth-limited subgame, and every fix applied at the fatal move.
+Our strongest tested architecture used a large position set, Bayesian weights from
+an opponent model, and deep Stockfish evaluations on sampled positions. Each shallow
+PCFR+ hybrid improved on its own control. Frozen v4 still held a clear advantage over
+both hybrids in the short-clock comparisons. The bounded belief-net factor offered
+a way to include learned information while preserving more effective samples. Its
+54.4\% local score was encouraging, with a 95\% interval of 48.2--60.5\% against v4.
 
-The course ideas that did the work, each named: the information set as the state, Bayesian
-weights, calibration as the diagnostic that located the problem, effective sample size as
-the diagnostic for overconfident marginals.
+The replay studies connect the design to a sequence of decisions under partial
+observability. Bayesian weighting asks which hidden positions are probable.
+Observation-conditioned planning asks which actions can be taken given what the
+player will actually see. The campaign in Section~\ref{sec:hidden-threat-followup}
+found different failure points at both stages: more precise estimates inside a
+retained belief left actual attack prediction essentially unchanged in the small
+replay sample, and an extra candidate reply left the chosen move unchanged in the
+matched audit. The adaptive computation study supplied a third check: extra work
+matters when it changes a decision and needs to be compared at an equal budget.
+None of those experimental mechanisms qualified for a full-clock strength test.
 
-Next steps: a per-opponent model from the public replays, and the tests that only the arena
-can run.}
-
-\bibliographystyle{plain}
-\bibliography{refs}
+A next test would use independent, threat-bearing arena histories to check whether
+a proposed change improves calibrated forecasts and changes the chosen move. A
+candidate that passes those checks can then be evaluated against a frozen version at
+the same clock.
 
 \appendix
 \section{Belief net architecture and training}
+\label{app:belief-net}
 The network is a small residual convolutional network over the $8\times 8$ board. Its input
 has 56 planes, all computed from what our side has observed. The three most recent views
 are each one-hot encoded over 14 square states, which are empty, our six piece types, the
@@ -502,6 +629,76 @@ with the lowest held-out loss. That model reaches 0.356 nats per hidden square a
 70\% of the opponent's hidden pieces on the correct square. A first model trained on the
 7{,}940 games of a single team overfit after four epochs and was weaker offline.
 
+\clearpage
+\section{Nine follow-up investigations}
+\label{app:research-studies}
+The table records one test and the outcome of each direction. Restricted fixtures
+have declared action and payoff domains. Synthetic opponents, six short-clock
+local replays and earlier arena games answer different questions and were scored
+separately. Code revisions, control settings, run catalogs and available
+checksummed archives are indexed in the research package~\cite{research-package,research-methods}.
+
+\begin{center}
+\begin{minipage}{\linewidth}
+\small
+\captionof{table}{Tests in the nine-study follow-up campaign. Lower Brier, log loss, regret
+and mean squared error are better. Values are tied to the stated control and sample.}
+\label{tab:research-studies}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{.23\linewidth}
+                                  >{\raggedright\arraybackslash}X@{}}
+\toprule
+Question & Test, outcome, and limit \\
+\midrule
+P1. Sampling hidden king risk &
+Biased draws with importance weights reduced error against the retained belief
+in the fresh replay audit. Brier loss against four actual threats rose slightly.
+The proposal scanned the retained support. \\
+\addlinespace
+P2. Opponent adaptation &
+On 129 early synthetic decisions, the adaptive mixture beat the one-ply engine
+model on action log loss. It was slightly worse than a static mixture on the
+ordinary split and gave a near-zero difference on the shifted split. Adapting the
+mixture online gave no consistent gain. \\
+\addlinespace
+P3. Reply selection &
+An observation-conditioned fixture recovered better continuations. A one-slot
+eBotI ablation found missed threats in local replays, with the same selected
+action in 11 matched comparisons. \\
+\addlinespace
+P4. Value of information &
+With immediate utility held fixed, revealing which escape worked was worth
+0.5 in the restricted fixture. A move revealing more squares scored zero.
+Both information bonuses were zero when the same escape worked in both worlds. \\
+\addlinespace
+P5. Unseen material loss &
+A class-conditioned model had worse transfer than a constant in the local replay
+audit. One primary noncapture event limited inference. \\
+\addlinespace
+P6. Mixed strategies &
+In a referee-derived two-world decision matrix, mixing improved worst-case utility
+from $-1.0$ to $-0.5043$. A shared safe action removed the gain in the control.
+The result is for the restricted matrix. \\
+\addlinespace
+P7. Learned continuation value &
+An observation-only residual raised ordinary-holdout squared error from 0.05147 to
+0.05232. Shifted error also rose. Logged-action outcomes leave the values of
+alternative moves unknown. \\
+\addlinespace
+P8. Adaptive computation &
+The reliability adjustment under an equal root quota yielded 23 ties and one
+worse block in the ordinary comparison, and 23 ties and one better block under
+shift. The result leaves live clock effects open. \\
+\addlinespace
+P9. Endgame certificates &
+The one-turn king-and-queen versus king audit checked 222 active boards.
+It found 24 wins with a known world and zero universal wins over the tested hidden
+world groups. No such material class occurred in the local replay sample. \\
+\bottomrule
+\end{tabularx}
+\end{minipage}
+\end{center}
+\clearpage
+
 \section{Individual contributions and AI statement}
 
 \paragraph{Ernesto Gomez} set up the repository and the way the team worked in it: the
@@ -517,7 +714,7 @@ helper, the breadth, CVaR and uniform-risk aggregations, exact king risk and a o
 trap check over the whole set, the opponent-model boosts, the empirical king hazard, the
 risk price, the two-ply fog-aware value, the safe-first rule, the material hazard, the
 opening book, and the reserve clock rule. He built the arena-analysis scripts in
-\texttt{tools/arena} and used them for the replay studies in Section~3.2: the anatomy of
+\texttt{tools/arena} and used them for the replay studies in Section~\ref{sec:loss-analysis}: the anatomy of
 the losses, the calibration of the belief at the fatal decisions, the material leak, the
 opponent-model likelihood test, and the study of the leader's replays and of its version
 history. He wrote the literature survey, kept \texttt{APPROACHES.md} as the record of what
@@ -536,7 +733,7 @@ uploaded version as a bot of its own, with checksums and a test that a frozen bo
 only its own code, so that every later change had a fixed opponent. After version 4 he
 added eight switches to the Stockfish search, among them a hang penalty, a credit for
 unseen attacks on the king and a style network trained on the leader's public games. The
-capture bonus, the hang penalty and the ambush credit of Table~2 were each played for
+capture bonus, the hang penalty and the ambush credit of Table~\ref{tab:ablations} were each played for
 1{,}000 games against the frozen bot, and none was adopted. For version 5 he built the
 belief net and its tooling: the download of public replays, the dataset, the training and
 export scripts, the offline evaluation against the true boards, the integration into the
@@ -550,7 +747,7 @@ upload.
 \paragraph{Kevin Cheng} led an investigation of alternative search policies
 after version 4, asking whether stronger evaluation, better belief weights or deeper
 trees could make PCFR+ competitive with the Stockfish policy. He directed the development
-and evaluation of the two hybrids in Section~3.1: depth-1 Stockfish evaluations at the leaves
+and evaluation of the two hybrids in Section~\ref{sec:equilibrium-results}: depth-1 Stockfish evaluations at the leaves
 of the depth-two game, and posterior probabilities over the game's root positions from
 the existing opponent model. He requested comparisons against the material-only control,
 the unweighted hybrid and frozen version 4. These four comparisons comprised 480 local
@@ -564,134 +761,68 @@ translated into playing strength, including a comparison at the arena's full clo
 He kept this experimental work separate from the active uploaded bot and selected the
 two shallow hybrids for the paper as informative negative results. He contributed the
 two experiment reports, their compact result records and the account of their mechanisms,
-controls, results and limitations in Section~3.1. Kevin
+controls, results and limitations in Section~\ref{sec:equilibrium-results}. Kevin
 set the objective, requested successive implementations and comparisons, reviewed the
 reported results, challenged conclusions about performance and chose which experiments
 to document in the shared repository and report.
 
-\paragraph{Daeho Lee} directed the nine-study campaign on belief estimation,
-tactical decisions and search allocation. He set the research objectives,
-directed the staged comparisons against the existing team bots, and requested the
-game-derived follow-up to see whether effects from controlled tests carried over
-to real game positions. Section~\ref{sec:hidden-threat-followup} reports the
-sampling and reply-selection results, with the other investigations and their
-negative outcomes recorded in the linked evidence package.
 
-\subsection*{AI statement}
-\textcolor{red}{[AI statement for this work: the eBotI
-experiments, the arena scripts and the studies were carried out in Claude Code sessions:
-say what the AI wrote and what you decided.]}
-We has used a combination of Claude Code and Codex to assist us in our project. 
+\paragraph{Daeho Lee.}
+Daeho led a separate research campaign asking what could improve the team's weighted
+Stockfish bot once frozen v4 was available as a reference. He set the goal of testing
+nine independent questions, steered the staged work from specification and baseline
+checks through prototype screening and follow-up, and requested targeted retests
+of the early favorable measurements. He asked for
+failed and inconclusive trials to be represented in the report and for new tests to
+be distinguished from the team's existing ideas and implementations.
 
-The assistants helped write code in faster languages that we were not proficient in. They wrote our test suite. Wrote the scripts necessary to organize local tournaments. Claude's research sub-agents helped us verify that our code accurately reflected the literature we referenced.
+The campaign reused the team position tracker, frozen v4 and eBotI's existing
+observation-conditioned planner. It added a controlled way to test specific changes
+to those components and to judge whether improvements carried through to a move.
+Daeho directed the final follow-up on engine-game positions to connect the fixture
+results to actual play. The resulting evidence includes the fixed-budget sampling
+comparison, the one-slot reply test, the equal-quota computation retest, and the
+negative transfer and coverage results in Appendix~\ref{app:research-studies}.
+Section~\ref{sec:hidden-threat-followup} explains the controls and why the findings
+support keeping the tested variants experimental. The research package preserves
+the staged decisions, source-linked results, and replay evidence for later checks.
 
-For the campaign in Section~\ref{sec:hidden-threat-followup}, Codex substantially
-assisted with study designs and controls, wrote prototype and analysis code and
-tests, ran and archived the experiments, helped interpret the results, and drafted
-the report text.
+\subsection*{AI-use disclosure}
+The team used Claude Code and OpenAI Codex during implementation, evaluation, and
+writing. AI assistance included portions of tests and tournament tooling, technical
+implementation, and literature checking. The roles below reflect the team's
+project records and the contributions described above.
 
-\clearpage
-\renewcommand{\thesection}{\arabic{section}}\setcounter{section}{0}
-\todo{Existing work below, kept until moved into the outline above.}
+\paragraph{Initial bot, eBotI, and arena studies.}
+Claude Code assisted with implementation and experiments on eBotI and with arena
+analysis scripts and replay studies. It also helped compare the implementation
+with the cited literature. Ernesto set up the workflow, directed the experimental
+line and replay questions, maintained the experiment record, and reviewed and
+merged the changes described in his contribution statement.
 
-\section{Related work}
+\paragraph{Stockfish line and learned belief.}
+For the version 5 experiments documented in the team's report notes, Claude Code
+assisted with gathering arena replays, building the dataset, training and exporting
+the networks, adding and verifying the Python and C++ integration, implementing tests,
+running the local network comparisons, and diagnosing the effective-sample-size
+collapse. Sammy set the goal and constraints, selected the direction, reviewed
+the outcomes, ran the long switch experiments, and decided whether to upload the
+bounded model~\cite{team-report-notes}.
 
-% ===========================================================================
-\section{The bot}
+\paragraph{Equilibrium search comparisons.}
+Kevin set the objectives and directed successive comparisons for the two hybrids
+and subsequent growing-tree studies. He assessed the evidence against v4 and chose
+which results to document~\cite{team-pcfr-leaves,team-pcfr-roots}.
 
-\subsection{The set of possible positions}
+\paragraph{Follow-up campaign and report integration.}
+Daeho set the research objectives and directed the sequence of tests and the
+game-derived follow-up. Codex substantially assisted with experimental design and
+controls, wrote prototype, test and analysis code, ran the experiments, checked and
+packaged the evidence, and helped interpret the outcomes. Codex also drafted and
+revised manuscript text, reconciled the GitHub and exported Overleaf sources, and
+checked the LaTeX build and layout~\cite{research-contributions}.
 
-\subsection{Weights: which positions are likely}
+\bibliographystyle{plain}
+\bibliography{refs}
 
-% Added 2026-12-12 (Sammy): proposed fourth component. It overlaps the note under the decision.
-\subsection{Scoring a position}
-Each position in the set needs a value for every one of our moves. We compared two
-evaluators. The first is static. It sums material, adds 0.05 for each visible square and
-maps the total $x$ to $\tanh(x/5)$. It needs no engine and sees no tactics. The second is
-Stockfish with MultiPV, run to depth 12 by two engine processes on up to 64 positions of
-the set, with a centipawn score $c$ mapped to $\tanh(c/600)$. Once the positions carry
-weights, the 64 are the heaviest of 256 drawn by weight. The same substitution inside the
-depth-two equilibrium game, Stockfish at depth 1 at the leaves in place of the static
-evaluator, won 113 of 120 games against the static version and lost 7 (Section~5). Scoring
-384 positions in place of 64 reached 0.25 and 0.40 in matches of 18 and 10 games, which
-is too few to separate it from the control (Table~2).
-
-\subsection{The decision}
-
-\subsection{The equilibrium alternative}
-
-% Added 2026-12-12 (Sammy): the uploaded versions and the components each one uses.
-\subsection{The uploaded versions}
-\todo{remove? this doesn't seem necessary, the table is sufficient and this should all be covered earlier}
-Four configurations of these components were uploaded to the arena. Each one answers a
-limitation measured in the one before it. We refer to them by their arena version numbers,
-and Table~1 gives the arena record of each.
-
-\paragraph{Version 2 (November 11).} The first bot is a reduced form of Obscuro. It keeps a
-sample of at most 1{,}500 positions with uniform weights, scores them with the static
-evaluator, and takes its move from the depth-two game solved by predictive regret
-matching$^+$. Its limitation is the evaluator. Material and visibility cannot see a tactic,
-and a two-ply game with such leaves cannot find one either.
-
-\paragraph{Version 3 (November 13).} This version replaces the search by Stockfish on up to
-64 positions and the risk-adjusted mean. The substitution gives up little of the
-game-theoretic structure. In the depth-two game the opponent always sees its own pieces, so
-it can tell our possible positions apart, and the equilibrium search already treats it as
-knowing the true position. The only thing that search hides from the opponent is our next
-move. Stockfish shows it that move as well and otherwise solves the same problem at greater
-depth with a real evaluation. Inside the depth-two game the same change of evaluator won
-113 of 120 games. The set and the uniform weights are those of version 2.
-
-\paragraph{Version 4 (November 14).} Two limitations of version 3 lie in the belief. The
-first is the size of the set. The Python update costs about one millisecond per position on
-the development machine and four to five times that in the arena, so the set holds a few
-hundred positions and must sample. With a Python set of 800 the true position was in the
-set at 42\% of decisions. The same update in C++ costs a few microseconds per position,
-which makes the exhaustive set affordable and raises that share to 93\%. The second is the
-uniform weighting, which amounts to assuming that the opponent plays its unseen moves at
-random. In one arena game the bot recaptured with a knight and lost it to the queen. The
-opponent had prepared this with two natural hidden moves, and under uniform weights each
-counted as one move among thirty. The opponent model replaces that assumption by a policy,
-and it makes the move actually played 2.05 times as likely as uniform on 4{,}783 arena
-moves. Stockfish scores the 64 heaviest positions, and the risk-adjusted mean is taken
-under the weights.
-
-\paragraph{Version 5 (November 28).} The opponent model judges hidden moves as ordinary
-chess would, as if the opponent saw the whole board, and it describes good play in general,
-not the opponents in the arena. Replays showed that every recent loss ended with our king
-captured by a piece we had not seen, which pointed at the belief and not at the search. The
-arena's public replays record the true board at every move, so the location of hidden
-pieces can be learned directly from the opponents we face. Version 5 adds the convolutional
-network trained on those replays as a bounded factor on the weights of version 4. It scored
-0.54 over 240 games against version 4 (124 wins, 13 draws, 103 losses). The king-attack
-tail was unchanged, so the gain comes from ordinary decisions. All other components are
-those of version 4.
-
-% ===========================================================================
-\section{How results are measured}
-
-% ===========================================================================
-\section{Equilibrium search against opponents that do not adapt}
-
-\subsection{Obscuro's full pipeline}
-
-% ===========================================================================
-\section{Why the bot loses: 150 arena games replayed}
-
-% ===========================================================================
-\section{Fixes that could not work, and the one that did}
-
-\subsection{Charging more for the king does not help}
-
-\subsection{Sharpening the belief does not help}
-
-\subsection{The belief net}
-
-% ===========================================================================
-\section{The leader as an external ablation}
-
-% ===========================================================================
-\section{Conclusion}
-
-% ===========================================================================
 \end{document}
